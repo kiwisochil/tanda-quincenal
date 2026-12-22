@@ -474,8 +474,20 @@
 
     .wa-banner-actions {
       display: flex;
+      align-items: center;
       gap: 10px;
       flex-wrap: wrap;
+    }
+
+    .wa-mode-select {
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      background: #f8fafc;
+      color: var(--navy-ui);
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
     }
 
     /* Buttons */
@@ -1067,6 +1079,20 @@
       color: var(--navy-ui);
     }
 
+    .modal-mode-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .modal-mode-row label {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
     .modal-pre {
       background: #f0fdf4;
       border: 1px solid #bbf7d0;
@@ -1211,6 +1237,11 @@
             <div class="wa-banner-sub">Toca el estatus de cada persona para actualizarlo y copia el mensaje listo para el grupo.</div>
           </div>
           <div class="wa-banner-actions">
+            <select id="waModeSelect" class="wa-mode-select" aria-label="Modo de reporte para WhatsApp">
+              <option value="all">Modo: General (todos)</option>
+              <option value="pending">Modo: Solo pendientes</option>
+              <option value="late">Modo: Solo atrasados</option>
+            </select>
             <button type="button" class="btn btn-wa" id="copyReportBtn">📋 Copiar reporte para WhatsApp</button>
             <button type="button" class="btn btn-secondary" id="openModalBtn">👁️ Ver / Enviar</button>
           </div>
@@ -1273,7 +1304,7 @@
     <section id="tab-settings" class="tab-panel">
       <div class="card">
         <div class="wa-banner-title">Configuración de la tanda</div>
-        <div class="wa-banner-sub">Todos los cambios se guardan localmente en tu navegador (<code>tanda_data_v9</code>).</div>
+        <div class="wa-banner-sub">Todos los cambios se guardan localmente en tu navegador (<code>tanda_data_v10</code>).</div>
 
         <form id="settingsForm" style="margin-top:16px;">
           <div class="form-grid">
@@ -1334,6 +1365,14 @@
         <div class="modal-title" id="waModalTitle">Reporte para WhatsApp</div>
         <button type="button" class="btn btn-secondary btn-sm" id="closeModalBtn">✕ Cerrar</button>
       </div>
+      <div class="modal-mode-row">
+        <label for="modalModeSelect">Modo de envío:</label>
+        <select id="modalModeSelect" class="wa-mode-select">
+          <option value="all">General (todos)</option>
+          <option value="pending">Solo pendientes</option>
+          <option value="late">Solo atrasados</option>
+        </select>
+      </div>
       <pre class="modal-pre" id="modalPreText"></pre>
       <div class="btn-group" style="margin-top:0;">
         <button type="button" class="btn btn-wa" id="modalCopyBtn">📋 Copiar mensaje</button>
@@ -1347,7 +1386,8 @@
 
   <script>
     (function () {
-      const STORAGE_KEY = 'tanda_data_v9';
+      const STORAGE_KEY = 'tanda_data_v10';
+      const LEGACY_KEYS = ['tanda_data_v9', 'tanda_data_v8', 'tanda_data_v7', 'tanda_data_v6'];
       const STATUS_CYCLE = ['paid', 'pending', 'late'];
 
       const STATUS_META = {
@@ -1363,8 +1403,15 @@
         mensual: 'Mensual'
       };
 
+      const MODE_LABELS = {
+        all: 'General',
+        pending: 'Solo pendientes',
+        late: 'Solo atrasados'
+      };
+
       let state = null;
       let activeFilter = 'all';
+      let reportMode = 'all';
       let toastTimer = null;
 
       function getTodayISO() {
@@ -1440,6 +1487,16 @@
         };
       }
 
+      function normalizeState(parsed) {
+        if (!parsed || !Array.isArray(parsed.participants) || parsed.participants.length === 0) {
+          return null;
+        }
+        if (typeof parsed.autoMarkLate === 'undefined') parsed.autoMarkLate = true;
+        if (!parsed.payments) parsed.payments = {};
+        if (!parsed.deliveredRounds) parsed.deliveredRounds = {};
+        return parsed;
+      }
+
       function saveState() {
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -1449,19 +1506,17 @@
       }
 
       function loadState() {
-        try {
-          const raw = localStorage.getItem(STORAGE_KEY);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.participants) && parsed.participants.length > 0) {
-              if (typeof parsed.autoMarkLate === 'undefined') parsed.autoMarkLate = true;
-              if (!parsed.payments) parsed.payments = {};
-              if (!parsed.deliveredRounds) parsed.deliveredRounds = {};
-              return parsed;
+        const keys = [STORAGE_KEY, ...LEGACY_KEYS];
+        for (const k of keys) {
+          try {
+            const raw = localStorage.getItem(k);
+            if (raw) {
+              const normalized = normalizeState(JSON.parse(raw));
+              if (normalized) return normalized;
             }
+          } catch (err) {
+            console.warn('localStorage load error:', err);
           }
-        } catch (err) {
-          console.warn('localStorage load error:', err);
         }
         return createDefaultState();
       }
@@ -1511,7 +1566,7 @@
         toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
       }
 
-      function copyText(text) {
+      function copyText(text, label) {
         const ta = document.createElement('textarea');
         ta.value = text;
         ta.style.position = 'fixed';
@@ -1520,7 +1575,7 @@
         ta.select();
         try {
           document.execCommand('copy');
-          showToast('Reporte copiado para WhatsApp');
+          showToast(label || 'Reporte copiado para WhatsApp');
         } catch (err) {
           showToast('No se pudo copiar el mensaje');
         }
@@ -1542,7 +1597,7 @@
         return `https://wa.me/52${phone}?text=${encodeURIComponent(text)}`;
       }
 
-      function buildGroupReport(roundNum) {
+      function buildGroupReport(roundNum, mode = reportMode) {
         const total = state.participants.length;
         const pool = total * state.amount;
         const owner = state.participants[roundNum - 1];
@@ -1552,26 +1607,61 @@
         let pending = 0;
         let late = 0;
 
-        const lines = state.participants.map((p, idx) => {
+        const entries = state.participants.map((p, idx) => {
           const s = getPaymentStatus(roundNum, p.id);
           if (s === 'paid') paid++;
           else if (s === 'late') late++;
           else pending++;
-          return `${STATUS_META[s].emoji} ${idx + 1}. ${p.name} — ${STATUS_META[s].label}`;
+          return { p, idx, status: s };
         });
 
         const collected = paid * state.amount;
         const missing = pool - collected;
 
+        const filteredEntries = entries.filter(({ status }) => {
+          if (mode === 'pending') return status === 'pending';
+          if (mode === 'late') return status === 'late';
+          return true;
+        });
+
+        let listLines;
+        if (filteredEntries.length === 0) {
+          if (mode === 'pending') listLines = ['✨ Sin pagos pendientes en esta ronda.'];
+          else if (mode === 'late') listLines = ['🎉 Sin pagos atrasados en esta ronda.'];
+          else listLines = ['Sin registros.'];
+        } else {
+          listLines = filteredEntries.map(({ p, idx, status }) =>
+            `${STATUS_META[status].emoji} ${idx + 1}. ${p.name} — ${STATUS_META[status].label}`
+          );
+        }
+
+        const headerTitle =
+          mode === 'pending'
+            ? `⏳ *Pendientes — ${state.name}*`
+            : mode === 'late'
+              ? `🔴 *Atrasados — ${state.name}*`
+              : `🏦 *${state.name}*`;
+
         return [
-          `🏦 *${state.name}*`,
+          headerTitle,
           `📅 *Ronda ${roundNum} de ${total}* (${rDate})`,
           `👤 Le toca recibir a: *#${roundNum} ${owner ? owner.name : '—'}*`,
           `💰 Bolsa: *${formatMXN(pool)}* | Recaudado: *${formatMXN(collected)}* | Falta: *${formatMXN(missing)}*`,
           `📊 ${paid} pagados · ${pending} pendientes · ${late} atrasados`,
           ``,
-          ...lines
+          ...listLines
         ].join('\n');
+      }
+
+      function syncReportModeUI() {
+        document.getElementById('waModeSelect').value = reportMode;
+        document.getElementById('modalModeSelect').value = reportMode;
+        const waModal = document.getElementById('waModal');
+        if (waModal.classList.contains('open')) {
+          const msg = buildGroupReport(state.currentRound, reportMode);
+          document.getElementById('modalPreText').textContent = msg;
+          document.getElementById('modalWaLink').href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+        }
       }
 
       function renderHeader() {
@@ -1870,6 +1960,7 @@
         renderMatrix();
         renderCalendar();
         renderSettings();
+        syncReportModeUI();
       }
 
       function switchTab(name) {
@@ -1922,15 +2013,23 @@
         });
       });
 
+      document.getElementById('waModeSelect').addEventListener('change', e => {
+        reportMode = e.target.value;
+        syncReportModeUI();
+      });
+
+      document.getElementById('modalModeSelect').addEventListener('change', e => {
+        reportMode = e.target.value;
+        syncReportModeUI();
+      });
+
       document.getElementById('copyReportBtn').addEventListener('click', () => {
-        copyText(buildGroupReport(state.currentRound));
+        copyText(buildGroupReport(state.currentRound, reportMode), `Reporte (${MODE_LABELS[reportMode]}) copiado`);
       });
 
       const waModal = document.getElementById('waModal');
       document.getElementById('openModalBtn').addEventListener('click', () => {
-        const msg = buildGroupReport(state.currentRound);
-        document.getElementById('modalPreText').textContent = msg;
-        document.getElementById('modalWaLink').href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+        syncReportModeUI();
         waModal.classList.add('open');
       });
 
@@ -1940,7 +2039,7 @@
       });
 
       document.getElementById('modalCopyBtn').addEventListener('click', () => {
-        copyText(document.getElementById('modalPreText').textContent);
+        copyText(document.getElementById('modalPreText').textContent, `Reporte (${MODE_LABELS[reportMode]}) copiado`);
       });
 
       document.getElementById('addParticipantForm').addEventListener('submit', e => {
@@ -2020,12 +2119,9 @@
         const reader = new FileReader();
         reader.onload = ev => {
           try {
-            const parsed = JSON.parse(ev.target.result);
-            if (parsed && Array.isArray(parsed.participants) && parsed.participants.length > 0) {
-              state = parsed;
-              if (typeof state.autoMarkLate === 'undefined') state.autoMarkLate = true;
-              if (!state.payments) state.payments = {};
-              if (!state.deliveredRounds) state.deliveredRounds = {};
+            const normalized = normalizeState(JSON.parse(ev.target.result));
+            if (normalized) {
+              state = normalized;
               applyAutoMarkLate();
               saveState();
               renderAll();
